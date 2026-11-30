@@ -44,7 +44,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/assistant/**").hasRole("CUSTOMER")
                         .requestMatchers("/api/payments/webhook").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/suppliers/me", "/api/suppliers/me/**").hasRole("SUPPLIER")
-                        .requestMatchers(HttpMethod.GET, "/api/categories/**", "/api/suppliers/**",
+                        .requestMatchers(HttpMethod.PUT, "/api/suppliers/me/*/services/*/offer").hasRole("SUPPLIER")
+                        .requestMatchers(HttpMethod.GET, "/api/categories/**", "/api/suppliers/**", "/api/offers",
                                 "/uploads/**",
                                 "/ws/**", "/swagger-ui/**", "/v3/api-docs/**", "/actuator/health",
                                 "/api/payments/webhook").permitAll()

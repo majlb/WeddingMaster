@@ -25,6 +25,7 @@ class BookingWorkflowTest {
     @Mock ChecklistRepository checklist;
     @Mock SupplierServiceOfferingRepository offerings;
     @Mock SupplierAvailabilityBlockRepository availability;
+    @Mock ServiceOfferRepository serviceOffers;
     @Mock EmailNotificationService notifications;
     @Mock UserNotificationService userNotifications;
     BookingService service;
@@ -32,7 +33,7 @@ class BookingWorkflowTest {
 
     @BeforeEach
     void setUp() {
-        service = new BookingService(bookings, suppliers, users, checklist, offerings, availability,
+        service = new BookingService(bookings, suppliers, users, checklist, offerings, availability, serviceOffers,
                 notifications, userNotifications);
         AppUser customer = new AppUser();
         customer.setEmail("couple@example.test");

@@ -1,0 +1,18 @@
+.offers-section{padding:42px 0;border-top:1px solid #eee9e2}
+.offers-heading{display:flex;justify-content:space-between;align-items:end;gap:12px;margin-bottom:18px}
+.offers-heading h2{font-family:"Playfair Display",serif;font-size:30px;font-weight:500;margin:8px 0 0}
+.offers-controls{display:flex;align-items:center;gap:9px;color:#8a7772;font-size:12px}
+.offers-controls button{border:1px solid #e8dfd8;background:#fff;border-radius:50%;width:34px;height:34px;font-size:23px}
+.offer-slide{display:grid;grid-template-columns:1fr 1fr;width:100%;min-height:250px;overflow:hidden;text-align:start;border:1px solid #eadcde;border-radius:16px;background:#fff9f6;color:inherit;padding:0}
+.offer-slide img{width:100%;height:100%;min-height:250px;max-height:360px;object-fit:cover}
+.offer-slide-no-image{grid-template-columns:1fr}
+.offer-slide-copy{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:9px;padding:28px;font-size:13px}
+.offer-slide-copy>strong{font-family:"Playfair Display",serif;font-size:27px;font-weight:500}
+.offer-tag{color:#985b69;font-weight:700;letter-spacing:1px;text-transform:uppercase;font-size:10px}
+.offer-description{color:#746962;line-height:1.5}
+.offer-prices{display:flex;align-items:baseline;gap:10px;font-size:18px}.offer-prices del{color:#8e8580;font-size:14px}.offer-prices b{color:#9d4f61}
+.offer-view{color:#85465a;font-weight:700}.offers-error{color:#a84848}
+.offer-editor form{display:grid;gap:12px}.offer-editor label:not(.offer-active){display:grid;gap:5px}.offer-editor input:not([type=checkbox]){width:100%;padding:9px;border:1px solid #eae5df;border-radius:6px}.offer-active{display:flex;gap:8px;align-items:center}
+.service-offer-price{color:#9d4f61}.service-offer-price del{color:#8e8580;margin-inline-end:8px}
+.service-editor-item .offer-status{color:#985b69}
+@media(max-width:650px){.offer-slide{grid-template-columns:1fr}.offer-slide img{min-height:170px;height:170px}.offer-slide-copy{padding:20px}.offers-heading h2{font-size:25px}}

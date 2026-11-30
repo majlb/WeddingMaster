@@ -12,6 +12,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Locale;
+import java.time.Clock;
+import java.math.BigDecimal;
 
 @Service
 public class BookingService {
@@ -21,6 +23,7 @@ public class BookingService {
     private final ChecklistRepository checklist;
     private final SupplierServiceOfferingRepository offerings;
     private final SupplierAvailabilityBlockRepository availabilityBlocks;
+    private final ServiceOfferRepository serviceOffers;
     private final EmailNotificationService notifications;
     private final UserNotificationService userNotifications;
 
@@ -28,6 +31,7 @@ public class BookingService {
                          UserRepository users, ChecklistRepository checklist,
                          SupplierServiceOfferingRepository offerings,
                          SupplierAvailabilityBlockRepository availabilityBlocks,
+                         ServiceOfferRepository serviceOffers,
                          EmailNotificationService notifications, UserNotificationService userNotifications) {
         this.bookings = bookings;
         this.suppliers = suppliers;
@@ -35,6 +39,7 @@ public class BookingService {
         this.checklist = checklist;
         this.offerings = offerings;
         this.availabilityBlocks = availabilityBlocks;
+        this.serviceOffers = serviceOffers;
         this.notifications = notifications;
         this.userNotifications = userNotifications;
     }
@@ -72,7 +77,14 @@ public class BookingService {
         booking.setCurrency(supplier.getCurrency());
         booking.setQuantity(request.quantity());
         if (offering != null) {
-            booking.setServicePrice(offering.getPrice());
+            BigDecimal price = serviceOffers.findByServiceId(offering.getId())
+                    .filter(offer -> offer.isAvailable(Clock.systemUTC()))
+                    .map(ServiceOffer::getOfferPrice).orElse(offering.getPrice());
+            if (request.expectedServicePrice() != null
+                    && (price == null || request.expectedServicePrice().compareTo(price) != 0)) {
+                throw new ApiException.Conflict("The service price has changed. Please refresh the service and review the current price.");
+            }
+            booking.setServicePrice(price);
             booking.setServicePriceCurrency(supplier.getCurrency());
             booking.setServicePricingType(offering.getPricingType());
         }

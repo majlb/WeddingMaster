@@ -10,6 +10,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDate;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -28,6 +29,7 @@ class BookingServiceAvailabilityTest {
     @Mock private ChecklistRepository checklist;
     @Mock private SupplierServiceOfferingRepository offerings;
     @Mock private SupplierAvailabilityBlockRepository availabilityBlocks;
+    @Mock private ServiceOfferRepository serviceOffers;
     @Mock private EmailNotificationService notifications;
     @Mock private UserNotificationService userNotifications;
 
@@ -38,7 +40,7 @@ class BookingServiceAvailabilityTest {
     @BeforeEach
     void setUp() {
         bookingService = new BookingService(bookings, suppliers, users, checklist, offerings,
-                availabilityBlocks, notifications, userNotifications);
+                availabilityBlocks, serviceOffers, notifications, userNotifications);
         AppUser owner = new AppUser();
         owner.setEmail("supplier@example.test");
         AppUser customer = new AppUser();
@@ -130,6 +132,56 @@ class BookingServiceAvailabilityTest {
         assertThat(bookingService.request("couple@example.test", request).status()).isEqualTo(BookingStatus.NEW_REQUEST);
         verify(bookings, times(2)).save(any());
         verify(availabilityBlocks, never()).save(any());
+    }
+
+    @Test
+    void activeOfferPriceIsSnapshottedAndStaleDisplayedPriceIsRejected() {
+        AppUser customer = booking.getCustomer();
+        customer.setRole(Role.CUSTOMER);
+        customer.setId(7L);
+        offering.setPrice(new BigDecimal("100.00"));
+        ServiceOffer offer = new ServiceOffer();
+        offer.setService(offering);
+        offer.setOfferPrice(new BigDecimal("75.00"));
+        offer.setActive(true);
+        when(users.findByEmailIgnoreCase("couple@example.test")).thenReturn(Optional.of(customer));
+        when(suppliers.findByIdAndApprovedTrueAndActiveTrue(3L)).thenReturn(Optional.of(booking.getSupplier()));
+        when(offerings.findByIdForUpdate(8L)).thenReturn(Optional.of(offering));
+        when(serviceOffers.findByServiceId(8L)).thenReturn(Optional.of(offer));
+        when(bookings.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var result = bookingService.request("couple@example.test",
+                new com.wedora.web.dto.BookingRequest(3L, 8L, booking.getEventDate(), null, 1, new BigDecimal("75")));
+        assertThat(result.servicePrice()).isEqualByComparingTo("75");
+        assertThatThrownBy(() -> bookingService.request("couple@example.test",
+                new com.wedora.web.dto.BookingRequest(3L, 8L, booking.getEventDate(), null, 1, new BigDecimal("100"))))
+                .isInstanceOf(ApiException.Conflict.class);
+        verify(bookings, times(1)).save(any());
+    }
+
+    @Test
+    void expiredOfferDoesNotChangeTheRequestedPrice() {
+        AppUser customer = booking.getCustomer();
+        customer.setRole(Role.CUSTOMER);
+        customer.setId(7L);
+        offering.setPrice(new BigDecimal("100.00"));
+        ServiceOffer offer = new ServiceOffer();
+        offer.setService(offering);
+        offer.setOfferPrice(new BigDecimal("75.00"));
+        offer.setActive(true);
+        offer.setTimeZone("UTC");
+        offer.setEndDate(LocalDate.now(java.time.ZoneOffset.UTC).minusDays(1));
+        when(users.findByEmailIgnoreCase("couple@example.test")).thenReturn(Optional.of(customer));
+        when(suppliers.findByIdAndApprovedTrueAndActiveTrue(3L)).thenReturn(Optional.of(booking.getSupplier()));
+        when(offerings.findByIdForUpdate(8L)).thenReturn(Optional.of(offering));
+        when(serviceOffers.findByServiceId(8L)).thenReturn(Optional.of(offer));
+        when(bookings.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        var result = bookingService.request("couple@example.test",
+                new com.wedora.web.dto.BookingRequest(3L, 8L, booking.getEventDate(), null, 1, new BigDecimal("100")));
+        assertThat(result.servicePrice()).isEqualByComparingTo("100");
+        assertThatThrownBy(() -> bookingService.request("couple@example.test",
+                new com.wedora.web.dto.BookingRequest(3L, 8L, booking.getEventDate(), null, 1, new BigDecimal("75"))))
+                .isInstanceOf(ApiException.Conflict.class);
     }
 
     @Test

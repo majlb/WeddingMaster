@@ -7,6 +7,7 @@ import com.wedora.domain.SupplierServiceOffering;
 import com.wedora.repository.BookingRepository;
 import com.wedora.repository.SupplierAvailabilityBlockRepository;
 import com.wedora.repository.SupplierServiceOfferingRepository;
+import com.wedora.repository.ServiceOfferRepository;
 import com.wedora.web.ApiException;
 import com.wedora.web.dto.AvailabilityDateResponse;
 import com.wedora.web.dto.SupplierServiceRequest;
@@ -32,16 +33,19 @@ public class SupplierServiceOfferingService {
     private final SupplierServiceOfferingRepository services;
     private final SupplierAvailabilityBlockRepository availabilityBlocks;
     private final BookingRepository bookings;
+    private final ServiceOfferRepository serviceOffers;
     private final SupplierService suppliers;
     private final MediaService mediaService;
 
     public SupplierServiceOfferingService(SupplierServiceOfferingRepository services,
                                           SupplierAvailabilityBlockRepository availabilityBlocks,
                                           BookingRepository bookings,
+                                          ServiceOfferRepository serviceOffers,
                                           SupplierService suppliers, MediaService mediaService) {
         this.services = services;
         this.availabilityBlocks = availabilityBlocks;
         this.bookings = bookings;
+        this.serviceOffers = serviceOffers;
         this.suppliers = suppliers;
         this.mediaService = mediaService;
     }
@@ -142,9 +146,15 @@ public class SupplierServiceOfferingService {
     public SupplierServiceResponse update(Long supplierId, Long serviceId, String email,
                                           SupplierServiceRequest request, MultipartFile image) {
         Supplier supplier = suppliers.requireOwned(supplierId, email);
-        SupplierServiceOffering offering = services.findByIdAndSupplierId(serviceId, supplierId)
-                .orElseThrow(() -> new ApiException.NotFound("Service not found"));
+        SupplierServiceOffering offering = lockedOffering(supplierId, serviceId);
         validate(request, offering);
+        serviceOffers.findByServiceId(serviceId).filter(offer -> offer.isActive()
+                && !"EXPIRED".equals(offer.status(java.time.Clock.systemUTC())))
+                .ifPresent(offer -> {
+                    if (request.price() == null || request.price().compareTo(offer.getOfferPrice()) <= 0) {
+                        throw new ApiException.Conflict("Deactivate or change the offer before lowering the service price");
+                    }
+                });
         offering.setCategory(requireAssignedCategory(supplier, request.categoryId()));
         applyRequest(offering, request);
         if (image != null && !image.isEmpty()) {
@@ -156,8 +166,7 @@ public class SupplierServiceOfferingService {
     @Transactional
     public void delete(Long supplierId, Long serviceId, String email) {
         suppliers.requireOwned(supplierId, email);
-        SupplierServiceOffering offering = services.findByIdAndSupplierId(serviceId, supplierId)
-                .orElseThrow(() -> new ApiException.NotFound("Service not found"));
+        SupplierServiceOffering offering = lockedOffering(supplierId, serviceId);
         if (bookings.existsByServiceOfferingId(serviceId)) {
             throw new ApiException.Conflict("This service cannot be deleted because it has booking history");
         }

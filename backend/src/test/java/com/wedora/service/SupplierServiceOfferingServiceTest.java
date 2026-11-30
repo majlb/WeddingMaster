@@ -12,6 +12,7 @@ import com.wedora.domain.SupplierServiceOffering;
 import com.wedora.repository.BookingRepository;
 import com.wedora.repository.SupplierAvailabilityBlockRepository;
 import com.wedora.repository.SupplierServiceOfferingRepository;
+import com.wedora.repository.ServiceOfferRepository;
 import com.wedora.web.ApiException;
 import com.wedora.web.dto.SupplierServiceRequest;
 import com.wedora.web.dto.SupplierServiceTranslationRequest;
@@ -47,6 +48,7 @@ class SupplierServiceOfferingServiceTest {
     @Mock private BookingRepository bookings;
     @Mock private SupplierService suppliers;
     @Mock private MediaService media;
+    @Mock private ServiceOfferRepository serviceOffers;
 
     private SupplierServiceOfferingService service;
     private Supplier supplier;
@@ -54,7 +56,7 @@ class SupplierServiceOfferingServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new SupplierServiceOfferingService(offerings, blocks, bookings, suppliers, media);
+        service = new SupplierServiceOfferingService(offerings, blocks, bookings, serviceOffers, suppliers, media);
         category = new Category();
         category.setId(2L);
         category.setName("Venue");
@@ -96,7 +98,7 @@ class SupplierServiceOfferingServiceTest {
         SupplierServiceOffering offering = new SupplierServiceOffering();
         offering.setSupplier(supplier);
         offering.setCategory(category);
-        when(offerings.findByIdAndSupplierId(3L, 1L)).thenReturn(Optional.of(offering));
+        when(offerings.findByIdForUpdate(3L)).thenReturn(Optional.of(offering));
         when(offerings.findBySupplierIdOrderByIdAsc(1L)).thenReturn(List.of(offering));
 
         var updated = service.update(1L, 3L, "owner@example.test", request(PricingType.TABLE, 3, 10), null);
@@ -129,7 +131,7 @@ class SupplierServiceOfferingServiceTest {
         offering.setSupplier(supplier);
         offering.setCategory(category);
         offering.setMaximumAmount(5);
-        when(offerings.findByIdAndSupplierId(3L, 1L)).thenReturn(Optional.of(offering));
+        when(offerings.findByIdForUpdate(3L)).thenReturn(Optional.of(offering));
         assertThatThrownBy(() -> service.update(1L, 3L, "owner@example.test",
                 request(PricingType.PERSON, 6, null), null)).isInstanceOf(ApiException.class);
         assertThat(offering.getMinimumAmount()).isEqualTo(1);

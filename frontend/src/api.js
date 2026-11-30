@@ -84,6 +84,11 @@ export const supplierServicesApi = {
     `/suppliers/me/${supplierId}/services/${serviceId}/availability/${date}`,
   ),
 };
+export const offersApi = {
+  list: () => api.get("/offers"),
+  owned: (supplierId) => api.get(`/suppliers/me/${supplierId}/offers`),
+  save: (supplierId, serviceId, offer) => api.put(`/suppliers/me/${supplierId}/services/${serviceId}/offer`, offer),
+};
 export const collaborationsApi = {
   list: () => api.get("/collaborations"),
   listPublic: () => api.get("/collaborations/public"),

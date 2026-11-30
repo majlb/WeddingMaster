@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import {
   adminApi, assistantApi, authApi, bookingsApi, categoriesApi, checklistApi, collaborationsApi, countriesApi, guestApi, messagesApi,
-  notificationsApi, supplierServicesApi, usersApi,
+  notificationsApi, offersApi, supplierServicesApi, usersApi,
   paymentsApi, resolveMediaUrl, reviewsApi, suppliersApi, websocketUrl,
 } from "./api.js";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -18,6 +18,7 @@ import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-
 import { loadStripe } from "@stripe/stripe-js";
 import { Client } from "@stomp/stompjs";
 import { getCountries, getCountryCallingCode, parsePhoneNumberFromString } from "libphonenumber-js";
+import { OfferCarousel, OfferEditor } from "./Offers.jsx";
 
 const stripePromise = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY
   ? loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY)
@@ -350,6 +351,9 @@ function App() {
   const [selectedSupplier, setSelectedSupplier] = useState(null);
   const [bookingSupplier, setBookingSupplier] = useState(null);
   const [notice, setNotice] = useState("");
+  const [publicOffers, setPublicOffers] = useState([]);
+  const [offersError, setOffersError] = useState(false);
+  const [offersReload, setOffersReload] = useState(0);
   const [mobileNav, setMobileNav] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
@@ -382,6 +386,31 @@ function App() {
   const catalog = directoryLoaded ? (liveSuppliers || []) : suppliers;
   const returnPath = supplierRoute ? (location.state?.returnPath || "/discover") : null;
 
+  useEffect(() => {
+    let active = true;
+    const loadOffers = () => offersApi.list().then(({ data }) => {
+      if (active) {
+        setPublicOffers(data.filter((offer) => !offer.expiresAt || Date.parse(offer.expiresAt) > Date.now()));
+        setOffersError(false);
+      }
+    }).catch((error) => {
+      console.error("Could not load offers", error);
+      if (active) { setPublicOffers([]); setOffersError(true); }
+    });
+    loadOffers();
+    const timer = window.setInterval(loadOffers, 60000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [language, offersReload]);
+
+  useEffect(() => {
+    const times = publicOffers.map((offer) => offer.expiresAt && Date.parse(offer.expiresAt))
+      .filter((time) => Number.isFinite(time));
+    if (!times.length) return undefined;
+    const wait = Math.max(0, Math.min(...times) - Date.now());
+    const timer = window.setTimeout(() => setPublicOffers((current) =>
+      current.filter((offer) => !offer.expiresAt || Date.parse(offer.expiresAt) > Date.now())), Math.min(wait, 2147483647));
+    return () => window.clearTimeout(timer);
+  }, [publicOffers]);
   useEffect(() => {
     setSaved(account?.role === "CUSTOMER" ? readSavedSuppliers(account.id) : []);
     setTasks([]);
@@ -814,6 +843,11 @@ function App() {
       state: { returnPage: activePage, returnPath: location.pathname },
     });
   }
+  function openOffer(offer) {
+    navigate(`/supplier/${encodeURIComponent(offer.supplierSlug || offer.supplierId)}?service=${offer.serviceId}`, {
+      state: { returnPage: activePage, returnPath: location.pathname },
+    });
+  }
   function closeSupplier() {
     setSelectedSupplier(null);
     if (supplierRoute) navigate(returnPath);
@@ -842,9 +876,11 @@ function App() {
         eventDate: details.eventDate,
         notes: details.notes,
         quantity: details.quantity || null,
+        expectedServicePrice: details.expectedServicePrice,
       });
       setApiBookings((current) => [booking, ...(current || [])]);
     } catch (error) {
+      setOffersReload((value) => value + 1);
       setNotice(error.response?.data?.detail || t("errorSendBookingRequest"));
       return;
     }
@@ -1105,10 +1141,13 @@ function App() {
             onSupplierApply={() => { setAuthMode("supplier"); setAuthOpen(true); }}
             onSave={toggleSaved}
             onOpenSupplier={openSupplier}
+            offers={publicOffers}
+            offersError={offersError}
+            onOpenOffer={openOffer}
           />}
           {activePage === "home" && !isPublicLanding && account?.role === "CUSTOMER" && !account.countryCodes?.length && <CountryPreferences countryOptions={countryOptions} countryLoadStatus={countryLoadStatus} onRetryCountries={retryCountryLoad} countryCodes={account.countryCodes || []} onSave={saveCountryPreferences} />}
           {activePage === "home" && !isPublicLanding && account?.role === "CUSTOMER" && (
-            <CoupleDashboard
+            <><OfferCarousel offers={publicOffers.filter((offer) => (account.countryCodes || []).some((code) => offer.countryCodes.includes(code)))} error={offersError} onOpen={openOffer} /><CoupleDashboard
               account={account}
               tasks={checklistTasks}
               suppliers={countryCatalog}
@@ -1127,7 +1166,7 @@ function App() {
               onOpenSupplier={openSupplier}
               onSaveWeddingDate={saveWeddingDate}
               onSaveCurrencyPreference={saveCurrencyPreference}
-            />
+            /></>
           )}
 
           {activePage !== "home" && hasPageAccess && <div className="page-title-row"><div><div className="eyebrow">{account?.role === "CUSTOMER" ? t("weddingYourWay") : roleLabel ? roleLabel.toUpperCase() : t("weddingProfessionals")}</div><h1>{pageTitle}</h1><p>{activePage === "checklist" ? t("checklistIntro") : activePage === "discover" ? t("discoverIntro") : activePage === "collaborations" ? t("collaborationsIntro") : activePage === "invitations" ? t("invitationsIntro") : t("pageIntro")}</p></div>
@@ -1176,12 +1215,12 @@ function App() {
             ? <ChatInbox bookings={apiBookings} user={account} initialBookingId={focusedMessageBookingId} onNotice={setNotice} />
             : activePage === "messages" && (account?.role === "CUSTOMER" || account?.role === "SUPPLIER") && <div className="messages-empty"><div className="messages-illustration"><MessageCircle size={38} /><span>✿</span></div><div className="eyebrow">{t("yourWorkspace").toUpperCase()}</div><h2>{t("messagesEmptyTitle")}</h2><p>{account.role === "SUPPLIER" ? t("supplierMessagesEmpty") : t("customerMessagesEmpty")}</p><button className="primary-button" onClick={() => setActivePage(account.role === "SUPPLIER" ? "bookings" : "discover")}>{account.role === "SUPPLIER" ? t("viewBookingEnquiries") : t("meetSuppliers")} <ArrowRight size={15} /></button></div>}
           {activePage === "collaborations" && account && (account.role === "CUSTOMER" || (account.role === "SUPPLIER" && supplierCollaborationEligible)) && <CollaborationsWorkspace role={account.role} onNotice={setNotice} onSelectedCollaborations={setSelectedCollaborations} />}
-          {activePage === "supplierDashboard" && account?.role === "SUPPLIER" && <SupplierDashboard countryOptions={countryOptions} countryLoadStatus={countryLoadStatus} onRetryCountries={retryCountryLoad} categories={directoryCategories} onNotice={setNotice} bookings={apiBookings} />}
+          {activePage === "supplierDashboard" && account?.role === "SUPPLIER" && <SupplierDashboard countryOptions={countryOptions} countryLoadStatus={countryLoadStatus} onRetryCountries={retryCountryLoad} categories={directoryCategories} onNotice={setNotice} bookings={apiBookings} onOffersChanged={() => setOffersReload((value) => value + 1)} />}
           {activePage === "admin" && account?.role === "ADMIN" && <AdminDashboard onNotice={setNotice} />}
         </div>
       </main>
 
-      {selectedSupplier && <SupplierModal supplier={selectedSupplier} countryOptions={countryOptions} saved={saved.includes(selectedSupplier.id)} canContact={account?.role === "CUSTOMER"} onSave={toggleSaved} onClose={closeSupplier} onBook={(offering = null, options = []) => setBookingSupplier({ supplier: selectedSupplier, offering, options })} onMessage={() => { setNotice(t("supplierConversationReady", { name: selectedSupplier.name })); closeSupplier(); setActivePage("messages"); }} />}
+      {selectedSupplier && <SupplierModal supplier={selectedSupplier} countryOptions={countryOptions} offers={publicOffers} focusedServiceId={new URLSearchParams(location.search).get("service")} saved={saved.includes(selectedSupplier.id)} canContact={account?.role === "CUSTOMER"} onSave={toggleSaved} onClose={closeSupplier} onBook={(offering = null, options = []) => setBookingSupplier({ supplier: selectedSupplier, offering, options })} onMessage={() => { setNotice(t("supplierConversationReady", { name: selectedSupplier.name })); closeSupplier(); setActivePage("messages"); }} />}
       {bookingSupplier && <BookingModal supplier={bookingSupplier.supplier} serviceOffering={bookingSupplier.offering} options={bookingSupplier.options} onClose={() => setBookingSupplier(null)} onSubmit={(details) => bookSupplier(bookingSupplier.supplier, details)} />}
       {authOpen && <AuthModal key={authMode} initialMode={authMode} account={account} countryOptions={countryOptions} countryLoadStatus={countryLoadStatus} onRetryCountries={retryCountryLoad} onSavePhoneNumber={savePhoneNumber} onClose={() => setAuthOpen(false)} onSignedIn={(user) => {
         localStorage.setItem("wedora-token", user.token);
@@ -1262,7 +1301,7 @@ function App() {
   );
 }
 
-function PublicLanding({ t, account, categories, suppliers, saved, onExplore, onSignIn, onRegister, onSupplierApply, onSave, onOpenSupplier }) {
+function PublicLanding({ t, account, categories, suppliers, saved, onExplore, onSignIn, onRegister, onSupplierApply, onSave, onOpenSupplier, offers, offersError, onOpenOffer }) {
   const roleCards = [
     {
       icon: Users,
@@ -1309,6 +1348,7 @@ function PublicLanding({ t, account, categories, suppliers, saved, onExplore, on
       </div>
     </section>
 
+    <OfferCarousel offers={offers} error={offersError} onOpen={onOpenOffer} />
     <section className="public-role-section" aria-labelledby="public-role-heading">
       <div className="public-section-heading">
         <div><div className="eyebrow">{t("landingRoleEyebrow")}</div><h2 id="public-role-heading">{t("landingRoleHeading")}</h2></div>
@@ -2167,7 +2207,7 @@ function CollaborationsWorkspace({ role, onNotice, onSelectedCollaborations }) {
   </section>;
 }
 
-function SupplierDashboard({ countryOptions, countryLoadStatus, onRetryCountries, categories, onNotice, bookings }) {
+function SupplierDashboard({ countryOptions, countryLoadStatus, onRetryCountries, categories, onNotice, bookings, onOffersChanged }) {
   const { t, i18n } = useTranslation();
   const translationLanguages = [
     { code: "en", label: "English" },
@@ -2187,6 +2227,10 @@ function SupplierDashboard({ countryOptions, countryLoadStatus, onRetryCountries
   const [uploading, setUploading] = useState(false);
   const [mainImageUploading, setMainImageUploading] = useState(false);
   const [serviceOffers, setServiceOffers] = useState([]);
+  const [promotions, setPromotions] = useState([]);
+  const [promotionsError, setPromotionsError] = useState(false);
+  const [promotionsLoading, setPromotionsLoading] = useState(false);
+  const [offerService, setOfferService] = useState(null);
   const [serviceBookings, setServiceBookings] = useState([]);
   const [serviceBookingsLoading, setServiceBookingsLoading] = useState(false);
   const [serviceBookingsError, setServiceBookingsError] = useState(false);
@@ -2247,6 +2291,23 @@ function SupplierDashboard({ countryOptions, countryLoadStatus, onRetryCountries
     if (!profileId) return;
     suppliersApi.analytics(profileId).then(({ data }) => setAnalytics(data))
       .catch((error) => onNotice(error.response?.data?.detail || t("errorLoadSupplierAnalytics")));
+  }, [profileId, onNotice, t]);
+  useEffect(() => {
+    if (!profileId) return;
+    let active = true;
+    setPromotions([]);
+    setPromotionsError(false);
+    setPromotionsLoading(true);
+    setOfferService(null);
+    offersApi.owned(profileId).then(({ data }) => {
+      if (active) setPromotions(data);
+    }).catch((error) => {
+      if (active) {
+        setPromotionsError(true);
+        onNotice(error.response?.data?.detail || t("offersOwnedError"));
+      }
+    }).finally(() => { if (active) setPromotionsLoading(false); });
+    return () => { active = false; };
   }, [profileId, onNotice, t]);
   useEffect(() => {
     if (!profileId) return;
@@ -2614,11 +2675,13 @@ function SupplierDashboard({ countryOptions, countryLoadStatus, onRetryCountries
           const translated = service.localizedContent?.[profileLanguage];
           const displayName = translated?.name || service.name;
           const displayDescription = translated?.description || service.description;
+          const promotion = promotions.find((offer) => offer.serviceId === service.id);
           return <article className="service-editor-item" key={service.id}>
             {service.imageUrl && <img src={resolveMediaUrl(service.imageUrl)} alt={displayName || service.name} />}
-            <div><strong>{displayName || service.name}</strong><p>{service.categoryName}{pricingTypeLabels[service.pricingType] ? ` · ${t(pricingTypeLabels[service.pricingType])}` : ""}</p><p>{t("serviceQuantityRange", { min: service.minimumAmount, max: service.maximumAmount })}</p><p>{displayDescription || service.description}</p></div>
+            <div><strong>{displayName || service.name}</strong><p>{service.categoryName}{pricingTypeLabels[service.pricingType] ? ` · ${t(pricingTypeLabels[service.pricingType])}` : ""}</p><p>{t("serviceQuantityRange", { min: service.minimumAmount, max: service.maximumAmount })}</p><p>{displayDescription || service.description}</p>{promotion && <p className="offer-status">{t("offerStatus")}: {t(`offerStatus_${promotion.status}`)} · {service.currency} {promotion.price}</p>}</div>
             <span>{service.price != null ? `${service.currency} ${service.price}` : t("priceOnRequest")}</span>
             <button type="button" className="booking-action" onClick={() => editService(service)}>{t("edit")}</button>
+            <button type="button" className="booking-action" disabled={promotionsLoading || promotionsError || (!promotion && (service.price == null || Number(service.price) <= 0))} onClick={() => setOfferService(service)}>{t(promotion ? "promotionEditOffer" : "promotionMakeOffer")}</button>
             <button type="button" className="booking-action" onClick={() => deleteService(service.id)}>{t("delete")}</button>
             <button type="button" className="booking-action" disabled={availabilitySaving} onClick={() => toggleServiceAvailability(service.id)}>
               {availabilityServiceId === service.id ? t("hideAvailability") : t("manageAvailability")}
@@ -2643,6 +2706,11 @@ function SupplierDashboard({ countryOptions, countryLoadStatus, onRetryCountries
                       </li>;
                     })}</ul>}
             </section>
+            {offerService?.id === service.id && <OfferEditor supplierId={profileId} service={offerService} offer={promotions.find((offer) => offer.serviceId === offerService.id)} onClose={() => setOfferService(null)} onSaved={(offer) => {
+              setPromotions((current) => [...current.filter((item) => item.serviceId !== offer.serviceId), offer]);
+              onOffersChanged();
+              setOfferService(null);
+            }} />}
             {availabilityServiceId === service.id && <div className="supplier-availability-manager">
               <div className="availability-calendar-heading">
                 <button type="button" className="booking-action" aria-label={t("previousMonth")}
@@ -3468,7 +3536,7 @@ function BookingDetailsModal({ booking, role, onClose, onQuote, onAccept, onDecl
   </div>;
 }
 
-function SupplierModal({ supplier, countryOptions, saved, canContact, onSave, onClose, onBook, onMessage }) {
+function SupplierModal({ supplier, countryOptions, offers, focusedServiceId, saved, canContact, onSave, onClose, onBook, onMessage }) {
   const { t, i18n } = useTranslation();
   const [media, setMedia] = useState([]);
   const [serviceOffers, setServiceOffers] = useState([]);
@@ -3480,6 +3548,18 @@ function SupplierModal({ supplier, countryOptions, saved, canContact, onSave, on
   const [reviews, setReviews] = useState([]);
   const [reviewsLoading, setReviewsLoading] = useState(true);
   const [reviewsError, setReviewsError] = useState(false);
+  const serviceListRef = useRef(null);
+  const pricedServices = useMemo(() => serviceOffers.map((service) => ({
+    ...service,
+    offer: offers.find((offer) => offer.serviceId === service.id && offer.supplierId === supplier.id) || null,
+  })), [serviceOffers, offers, supplier.id]);
+
+  useEffect(() => {
+    if (!servicesLoading && focusedServiceId) {
+      serviceListRef.current?.querySelector(`[data-service-id="${CSS.escape(focusedServiceId)}"]`)
+        ?.scrollIntoView({ block: "center" });
+    }
+  }, [servicesLoading, focusedServiceId]);
 
   useEffect(() => {
     let active = true;
@@ -3556,18 +3636,20 @@ function SupplierModal({ supplier, countryOptions, saved, canContact, onSave, on
           {supplier.instagram && socialProfileLink("instagram", supplier.instagram) && <a href={socialProfileLink("instagram", supplier.instagram)} target="_blank" rel="noreferrer"><Globe size={15} /><span>{t("instagram")}</span></a>}
           {supplier.tiktok && socialProfileLink("tiktok", supplier.tiktok) && <a href={socialProfileLink("tiktok", supplier.tiktok)} target="_blank" rel="noreferrer"><Globe size={15} /><span>{t("tiktok")}</span></a>}
         </div>
-          <section className="supplier-services">
+          <section className="supplier-services" ref={serviceListRef}>
             <h3>{t("supplierServices")}</h3>
             {servicesLoading ? <p className="supplier-section-message">{t("loadingServices")}</p>
               : servicesError ? <p className="supplier-section-message" role="alert">{t("servicesFailed")}</p>
-                : serviceOffers.length ? <div className="supplier-service-grid">{serviceOffers.map((service) => (
-                  <article className="supplier-service-card" key={service.id}>
+                : pricedServices.length ? <div className="supplier-service-grid">{pricedServices.map((service) => (
+                  <article className="supplier-service-card" key={service.id} data-service-id={service.id}>
                     {service.imageUrl && <img src={resolveMediaUrl(service.imageUrl)} alt={service.name} loading="lazy" />}
                     <div className="supplier-service-card-body">
                       <h4>{service.name}</h4>
                       {service.categoryName && <small>{service.categoryName}</small>}
                       {service.description && <p>{service.description}</p>}
-                      <strong>{service.price != null ? `${service.currency} ${service.price}` : t("priceOnRequest")}</strong>
+                      {service.offer ? <strong className="service-offer-price"><del>{service.currency} {service.price}</del>{service.currency} {service.offer.price}</strong>
+                        : <strong>{service.price != null ? `${service.currency} ${service.price}` : t("priceOnRequest")}</strong>}
+                      {service.offer?.endDate && <p>{t("offerEnds", { date: service.offer.endDate })}</p>}
                       {pricingTypeLabels[service.pricingType] && <p>{t(pricingTypeLabels[service.pricingType])}</p>}
                       <p>{t("serviceQuantityRange", { min: service.minimumAmount, max: service.maximumAmount })}</p>
                       {canContact && <button className="secondary-button" onClick={() => onBook(service)}>{t("requestThisService")}</button>}
@@ -3599,7 +3681,7 @@ function SupplierModal({ supplier, countryOptions, saved, canContact, onSave, on
                 : <p className="supplier-section-message">{t("noReviewsYet")}</p>}
         </section>
         <div className="modal-price"><span>{supplier.price === t("askForQuote") ? t("pricing") : t("startingFrom")}</span><strong>{formatSupplierPrice(t, { ...supplier, pricePrefix: false })}</strong><small>{t("askAboutPackages")}</small></div>
-        {canContact && <div className="modal-actions"><button className="primary-button" onClick={() => onBook(null, serviceOffers)}>{t(serviceOffers.length ? "requestBookingWithOption" : "requestBooking")} <ArrowRight size={15} /></button><button className="secondary-button" onClick={onMessage}><Mail size={15} /> {t("sendMessage")}</button><button className={`modal-heart${saved ? " is-saved" : ""}`} onClick={() => onSave(supplier.id)} aria-label={saved ? t("removeSavedSupplier") : t("saveSupplier")}><Heart size={18} fill={saved ? "currentColor" : "none"} /></button></div>}
+        {canContact && <div className="modal-actions"><button className="primary-button" onClick={() => onBook(null, pricedServices)}>{t(pricedServices.length ? "requestBookingWithOption" : "requestBooking")} <ArrowRight size={15} /></button><button className="secondary-button" onClick={onMessage}><Mail size={15} /> {t("sendMessage")}</button><button className={`modal-heart${saved ? " is-saved" : ""}`} onClick={() => onSave(supplier.id)} aria-label={saved ? t("removeSavedSupplier") : t("saveSupplier")}><Heart size={18} fill={saved ? "currentColor" : "none"} /></button></div>}
       </div>
     </section>
     {selectedMedia && <div className="media-viewer-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setSelectedMedia(null)}>
@@ -3658,7 +3740,8 @@ function BookingModal({ supplier, serviceOffering, options = [], onClose, onSubm
   function submit(event) {
     event.preventDefault();
     if (!date) return;
-    onSubmit({ eventDate: date, quantity: quantity ? Number(quantity) : null, notes, serviceOfferingId: selectedOffering?.id });
+    onSubmit({ eventDate: date, quantity: quantity ? Number(quantity) : null, notes, serviceOfferingId: selectedOffering?.id,
+      expectedServicePrice: selectedOffering?.offer?.price ?? selectedOffering?.price ?? null });
   }
   const locale = i18n.language === "el" ? "el-GR" : i18n.language === "fr" ? "fr-FR" : i18n.language === "ar" ? "ar" : "en-US";
   return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="booking-modal" role="dialog" aria-modal="true" aria-label={t("requestBooking")}><button className="modal-close" onClick={onClose} aria-label={t("closeDialog")}><X size={19} /></button><div className="booking-modal-icon"><CalendarDays size={21} /></div><div className="eyebrow">{t("bookingEyebrow")}</div><h2>{t("askAboutDate")}</h2><p>{t("bookingIntro", { name: supplier.name })}</p>
@@ -3674,7 +3757,7 @@ function BookingModal({ supplier, serviceOffering, options = [], onClose, onSubm
         {options.map((option) => <option value={option.id} key={option.id}>{option.name}</option>)}
       </select></label>}
       {selectedOffering && <p className="selected-option-label">{t("selectedService")}: <strong>{selectedOffering.name}</strong></p>}
-      {selectedOffering && <p>{t("servicePrice")}: {selectedOffering.price == null ? "—" : `${selectedOffering.price} ${supplier.currency || ""}`} {pricingTypeLabels[selectedOffering.pricingType] ? `· ${t(pricingTypeLabels[selectedOffering.pricingType])}` : ""}</p>}
+      {selectedOffering && <p>{t("servicePrice")}: {selectedOffering.offer && <del>{selectedOffering.price} {supplier.currency} </del>} {selectedOffering.price == null ? "—" : `${selectedOffering.offer?.price ?? selectedOffering.price} ${supplier.currency || ""}`} {pricingTypeLabels[selectedOffering.pricingType] ? `· ${t(pricingTypeLabels[selectedOffering.pricingType])}` : ""}</p>}
       {selectedOffering ? <section className="availability-calendar" aria-label={t("serviceAvailabilityCalendar")}>
         <div className="availability-calendar-heading">
           <button type="button" className="booking-action" aria-label={t("previousMonth")} disabled={calendarMonth.getFullYear() === new Date().getFullYear() && calendarMonth.getMonth() <= new Date().getMonth()} onClick={() => { setCalendarMonth((month) => new Date(month.getFullYear(), month.getMonth() - 1, 1)); setDate(""); }}>‹</button>
